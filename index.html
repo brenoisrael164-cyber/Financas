@@ -139,7 +139,7 @@ dialog::backdrop{background:#0b1630aa}
 dialog form{padding:22px;display:grid;gap:14px}
 .row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.seg button{flex:1;min-height:44px;border:0;background:none;font-weight:600}
+.seg button{flex:1;min-height:44px;border:0;background:none;font-weight:600;padding:0 4px;font-size:clamp(14px,3.8vw,16px)}
 .seg button.on{background:var(--blue);color:#fff}
 .foot{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}.foot .l{margin-right:auto}
 .chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px}.chk input{width:22px;min-height:22px;margin:0}
@@ -243,8 +243,10 @@ function recLanc(r, ym) {
 async function gerarRecorrentes(meses) {
   const rows = [];
   for (const ym of meses) for (const r of S.recs) if (recAplica(r, ym)) rows.push(recLanc(r, ym));
-  if (rows.length) ok(await sb.from('lancamentos').upsert(rows, { onConflict: 'recorrencia_id,recorrencia_mes', ignoreDuplicates: true }));
-  return rows.length;
+  if (!rows.length) return 0;
+  const novos = ok(await sb.from('lancamentos').upsert(rows, { onConflict: 'recorrencia_id,recorrencia_mes', ignoreDuplicates: true }).select('id')) || [];
+  if (novos.length) { const [s1, f1] = await Promise.all([sb.from('v_saldo_contas').select('*'), sb.from('v_faturas').select('*')]); S.saldos = ok(s1); S.faturas = ok(f1); }
+  return novos.length;
 }
 async function loadMes() {
   await gerarRecorrentes([...new Set([S.mes, ymOf(hoje())])]);
