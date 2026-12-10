@@ -701,22 +701,25 @@ function vImport() {
   $('#main').innerHTML = `<div class="panel"><div class="head"><h2>Importar extrato</h2></div>
   <p class="mut" style="margin-top:0">Baixe o extrato no app do banco em <b>OFX</b> (recomendado) ou <b>CSV</b>. Nada é salvo antes de você revisar e confirmar.</p>
   <div class="row2"><label>Lançar em<select id="iDest">${S.contas.filter(c => c.ativa).map(c => `<option value="c:${c.id}">${esc(c.nome)}</option>`).join('')}${S.cartoes.filter(c => c.ativo).map(c => `<option value="k:${c.id}">💳 ${esc(c.nome)}</option>`).join('')}</select></label>
-  <label>Arquivo (.ofx ou .csv)<input type="file" id="iFile" accept=".ofx,.csv,.txt,.qfx"></label></div>
+  <label>Arquivo (.ofx ou .csv)<input type="file" id="iFile"></label></div>
   <div id="iMap"></div><div id="iPrev"></div></div>`;
   if (!S.contas.length && !S.cartoes.length) { $('#iPrev').innerHTML = '<p class="empty">Cadastre uma conta ou cartão antes de importar.</p>'; return; }
-  if (IMP.destino) $('#iDest').value = IMP.destino;
+  if (!S.contas.length) $('#iMap').innerHTML = '<p class="tag w" style="display:block;padding:10px;border-radius:10px;margin-top:12px">Você ainda não tem conta bancária cadastrada, só cartão. Extrato de conta corrente deve ser lançado numa conta: cadastre-a em <a href="#contas">Contas</a> antes de importar.</p>';
+  if (IMP.destino && [...$('#iDest').options].some(o => o.value === IMP.destino)) $('#iDest').value = IMP.destino;
   $('#iDest').onchange = () => { IMP.destino = $('#iDest').value; IMP.inverter = IMP.tipoArq === 'csv' && IMP.destino[0] === 'k'; montar(); };
   $('#iFile').onchange = async e => {
     const file = e.target.files[0]; if (!file) return; IMP.destino = $('#iDest').value;
+    $('#iPrev').innerHTML = `<p class="empty">Lendo ${esc(file.name)}…</p>`;
+    try {
     const buf = await file.arrayBuffer(); let txt = new TextDecoder('utf-8').decode(buf);
     if (/CHARSET:\s*1252|ISO-8859/i.test(txt.slice(0, 600)) || txt.includes('�')) txt = new TextDecoder('windows-1252').decode(buf);
-    IMP.tipoArq = /<OFX>|OFXHEADER/i.test(txt) ? 'ofx' : 'csv';
-    try {
+    IMP.tipoArq = /<OFX>|OFXHEADER|<STMTTRN>/i.test(txt) ? 'ofx' : 'csv';
+    if (IMP.tipoArq === 'csv' && !/[;,\t]/.test(txt.split(/\r?\n/)[0] || '')) { $('#iPrev').innerHTML = '<p class="empty">Esse arquivo não parece um extrato OFX ou CSV. Baixe de novo no app do banco escolhendo o formato OFX.</p>'; return; }
       if (IMP.tipoArq === 'ofx') { IMP.linhas = parseOFX(txt); IMP.csv = null; IMP.inverter = false; }
       else { IMP.csv = parseCSV(txt); IMP.map = adivinhar(IMP.csv.head); IMP.inverter = IMP.destino[0] === 'k'; }
       if (!IMP.hist) IMP.hist = await fetchAll(() => sb.from('lancamentos').select('descricao,categoria_id').not('categoria_id', 'is', null).order('data', { ascending: false }));
       montar();
-    } catch (err) { falha(err); }
+    } catch (err) { falha(err); $('#iPrev').innerHTML = `<p class="empty">Não consegui ler o arquivo: ${esc(err.message || err)}</p>`; }
   };
   if (IMP.tipoArq) montar();
 }
