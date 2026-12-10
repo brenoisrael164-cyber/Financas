@@ -190,13 +190,17 @@ const cartaoById = id => S.cartoes.find(c => c.id === id);
 const origemNome = l => l.cartao_id ? (cartaoById(l.cartao_id)?.nome || 'Cartão') : (contaById(l.conta_id)?.nome || '—');
 
 /* Regras do cartão: fatura = mês de vencimento */
+const vencDe = (ym, k) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${pad(Math.min(k.dia_vencimento, lastDay(y, m)))}`; };
+const menosDias = (s, nd) => { const [y, m, d] = s.split('-').map(Number); const t = new Date(y, m - 1, d - nd); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`; };
 function faturaDe(data, k) {
+  if (k.dias_antes_vencimento) { let ym = ymOf(data); while (data >= menosDias(vencDe(ym, k), k.dias_antes_vencimento)) ym = addMonths(ym, 1); return ym; }
   const d = Number(data.slice(8, 10)); let ym = ymOf(data);
   if (d >= k.dia_fechamento) ym = addMonths(ym, 1);
   if (k.dia_vencimento <= k.dia_fechamento) ym = addMonths(ym, 1);
   return ym;
 }
 function datasFatura(ym, k) {
+  if (k.dias_antes_vencimento) { const venc = vencDe(ym, k); return { venc, fech: menosDias(venc, k.dias_antes_vencimento) }; }
   const [y, m] = ym.split('-').map(Number);
   const venc = `${ym}-${pad(Math.min(k.dia_vencimento, lastDay(y, m)))}`;
   const fy = k.dia_vencimento <= k.dia_fechamento ? addMonths(ym, -1) : ym;
@@ -535,18 +539,32 @@ function formCartao(k) {
     <label>Nome<input name="nome" required value="${esc(k?.nome || '')}" placeholder="Ex.: Nubank Mastercard"></label>
     <div class="row2"><label>Limite (R$)<input name="limite" inputmode="decimal" value="${k ? String(k.limite).replace('.', ',') : ''}"></label>
     <label>Paga com a conta<select name="conta_pagamento_id"><option value="">—</option>${opts(S.contas, k?.conta_pagamento_id)}</select></label></div>
-    <div class="row2"><label>Dia de fechamento<input type="number" name="dia_fechamento" min="1" max="31" required value="${k?.dia_fechamento || ''}"></label>
-    <label>Dia de vencimento<input type="number" name="dia_vencimento" min="1" max="31" required value="${k?.dia_vencimento || ''}"></label></div>
+    <div class="row2"><label>Dia de vencimento<input type="number" name="dia_vencimento" min="1" max="31" required value="${k?.dia_vencimento || ''}"></label>
+    <label>Como a fatura fecha<select name="modo"><option value="rel">Dias antes do vencimento</option><option value="fixo">Dia fixo do mês</option></select></label></div>
+    <label id="wRel">Fecha quantos dias antes do vencimento<input type="number" name="dias_antes" min="1" max="25" value="${k?.dias_antes_vencimento || 6}"></label>
+    <label id="wFixo">Dia de fechamento<input type="number" name="dia_fechamento" min="1" max="31" value="${k?.dia_fechamento || ''}"></label>
     <div class="row2"><label>Cor<input type="color" name="cor" value="${esc(k?.cor || '#e0115f')}"></label><label class="chk" style="align-self:end"><input type="checkbox" name="ativo" ${!k || k.ativo ? 'checked' : ''}> Cartão ativo</label></div>
-    <p class="mut" style="margin:0;font-size:14px">Compras feitas no dia do fechamento ou depois entram na fatura seguinte.</p>
+    <p class="mut" style="margin:0;font-size:14px">Compras feitas no dia do fechamento ou depois entram na fatura seguinte. No Nubank use 6: o app conta em dias corridos (vencimento dia 1 → fecha dia 25 ou 26, conforme o mês).</p>
     <div class="foot">${k ? '<button class="btn dan l" value="del">Excluir</button>' : ''}<button class="btn" value="x" formnovalidate>Cancelar</button><button class="btn pri" value="ok">Salvar</button></div>`,
   async acao => {
     if (acao === 'del') { if (!confirm(`Excluir o cartão "${k.nome}" e TODAS as compras dele?`)) return false; ok(await sb.from('cartoes').delete().eq('id', k.id)); toast('Cartão excluído.'); await recarregar(); return; }
     const fd = new FormData($('#dForm'));
-    const row = { nome: fd.get('nome').trim(), limite: Number(String(fd.get('limite') || '0').replace(/\./g, '').replace(',', '.')) || 0, conta_pagamento_id: fd.get('conta_pagamento_id') || null, dia_fechamento: Number(fd.get('dia_fechamento')), dia_vencimento: Number(fd.get('dia_vencimento')), cor: fd.get('cor'), ativo: !!fd.get('ativo') };
+    const venc = Number(fd.get('dia_vencimento')), rel = fd.get('modo') === 'rel', da = Number(fd.get('dias_antes')) || 6;
+    if (!rel && !(Number(fd.get('dia_fechamento')) >= 1)) { toast('Informe o dia de fechamento.'); return false; }
+    const row = { nome: fd.get('nome').trim(), limite: Number(String(fd.get('limite') || '0').replace(/\./g, '').replace(',', '.')) || 0, conta_pagamento_id: fd.get('conta_pagamento_id') || null,
+      dia_vencimento: venc, dias_antes_vencimento: rel ? da : null, dia_fechamento: rel ? ((venc - da - 1 + 31) % 31) + 1 : Number(fd.get('dia_fechamento')), cor: fd.get('cor'), ativo: !!fd.get('ativo') };
     ok(k ? await sb.from('cartoes').update(row).eq('id', k.id) : await sb.from('cartoes').insert(row));
+    if (k && (row.dias_antes_vencimento !== k.dias_antes_vencimento || row.dia_fechamento !== k.dia_fechamento || row.dia_vencimento !== k.dia_vencimento)) {
+      const rows = await fetchAll(() => sb.from('lancamentos').select('id,data').eq('cartao_id', k.id).in('tipo', ['receita', 'despesa']));
+      const kk = { ...k, ...row }; const grupos = {};
+      rows.forEach(l => { const f = faturaDe(l.data, kk) + '-01'; (grupos[f] = grupos[f] || []).push(l.id); });
+      for (const [f, ids] of Object.entries(grupos)) for (let i = 0; i < ids.length; i += 200) ok(await sb.from('lancamentos').update({ fatura: f }).in('id', ids.slice(i, i + 200)));
+    }
     toast('Cartão salvo.'); await recarregar();
   });
+  const f = $('#dForm'); f.modo.value = k && !k.dias_antes_vencimento ? 'fixo' : 'rel';
+  const syncM = () => { $('#wRel').classList.toggle('hide', f.modo.value !== 'rel'); $('#wFixo').classList.toggle('hide', f.modo.value === 'rel'); };
+  f.modo.onchange = syncM; syncM();
 }
 function formPagar(k) {
   if (!S.contas.length) { toast('Cadastre uma conta para pagar a fatura.'); return; }
