@@ -142,6 +142,7 @@ dialog form{padding:22px;display:grid;gap:14px}
 .seg button{flex:1;min-height:44px;border:0;background:none;font-weight:600;padding:0 4px;font-size:clamp(14px,3.8vw,16px)}
 .seg button.on{background:var(--blue);color:#fff}
 .foot{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:6px}.foot .l{margin-right:auto}
+.dmsg{margin:0;padding:10px 14px;border-radius:10px;background:#ffd9e5;color:#8a0b37;font-weight:600}
 .chk{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px}.chk input{width:22px;min-height:22px;margin:0}
 </style>
 <dialog id="dlg"><form id="dForm" method="dialog"></form></dialog>
@@ -173,7 +174,17 @@ const fmtData = s => s ? `${s.slice(8,10)}/${s.slice(5,7)}/${s.slice(0,4)}` : ''
 const range = ym => { const [y, m] = ym.split('-').map(Number); return [`${ym}-01`, `${ym}-${pad(lastDay(y, m))}`]; };
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c === 'x' ? r : (r&3|8)).toString(16); }));
-const toast = msg => { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); };
+const parseValor = v => {
+  let s = String(v ?? '').replace(/[R$\s]/g, '').replace(/^\+/, '');
+  if (!s) return NaN;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  return Number(s);
+};
+const toast = msg => {
+  const d = document.getElementById('dlg');
+  if (d && d.open) { let m = d.querySelector('.dmsg'); if (!m) { m = document.createElement('p'); m.className = 'dmsg'; m.setAttribute('role', 'alert'); const f = d.querySelector('.foot'); f ? f.before(m) : d.querySelector('form').append(m); } m.textContent = msg; m.scrollIntoView({ block: 'nearest' }); return; }
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3200); };
 const ok = r => { if (r.error) throw r.error; return r.data; };
 const falha = e => { console.error(e); toast('Erro: ' + (e.message || e)); };
 async function fetchAll(build) {
@@ -395,6 +406,7 @@ function exportCsv() {
 const dlg = $('#dlg');
 function abrir(html, onSubmit) {
   $('#dForm').innerHTML = '<button value="ok" hidden tabindex="-1" aria-hidden="true"></button>' + html; dlg.showModal();
+  $('#dForm').addEventListener('invalid', e => { const el = e.target; const lb = el.closest('label'); toast(`Confira o campo "${(lb?.childNodes[0]?.textContent || el.name).trim()}".`); }, true);
   $('#dForm').onsubmit = async e => {
     e.preventDefault(); const b = e.submitter;
     if (b && b.value === 'x') { dlg.close(); return; }
@@ -429,7 +441,7 @@ function formLanc(l) {
       if (rec) ok(await sb.from('recorrencias').update({ pulados: [...new Set([...(rec.pulados || []), l.recorrencia_mes])] }).eq('id', rec.id));
       toast('Excluído.'); await recarregar(); return;
     }
-    const valor = Number(String(fd.get('valor')).replace(/\./g, '').replace(',', '.'));
+    const valor = parseValor(fd.get('valor'));
     if (!(valor > 0)) { toast('Informe um valor maior que zero.'); return false; }
     const row = { descricao: fd.get('descricao').trim(), data: fd.get('data'), tipo, observacao: fd.get('observacao') || null, pago: !!fd.get('pago') };
     if (tipo === 'transferencia') {
@@ -496,7 +508,7 @@ function formConta(c) {
       ok(await sb.from('contas').delete().eq('id', c.id)); toast('Conta excluída.'); await recarregar(); return;
     }
     const fd = new FormData($('#dForm'));
-    const row = { nome: fd.get('nome').trim(), tipo: fd.get('tipo'), cor: fd.get('cor'), ativa: !!fd.get('ativa'), saldo_inicial: Number(String(fd.get('saldo_inicial') || '0').replace(/\./g, '').replace(',', '.')) || 0 };
+    const row = { nome: fd.get('nome').trim(), tipo: fd.get('tipo'), cor: fd.get('cor'), ativa: !!fd.get('ativa'), saldo_inicial: parseValor(fd.get('saldo_inicial') || '0') || 0 };
     ok(c ? await sb.from('contas').update(row).eq('id', c.id) : await sb.from('contas').insert(row));
     toast('Conta salva.'); await recarregar();
   });
@@ -553,7 +565,7 @@ function formCartao(k) {
     const fd = new FormData($('#dForm'));
     const venc = Number(fd.get('dia_vencimento')), rel = fd.get('modo') === 'rel', da = Number(fd.get('dias_antes')) || 6;
     if (!rel && !(Number(fd.get('dia_fechamento')) >= 1)) { toast('Informe o dia de fechamento.'); return false; }
-    const row = { nome: fd.get('nome').trim(), limite: Number(String(fd.get('limite') || '0').replace(/\./g, '').replace(',', '.')) || 0, conta_pagamento_id: fd.get('conta_pagamento_id') || null,
+    const row = { nome: fd.get('nome').trim(), limite: parseValor(fd.get('limite') || '0') || 0, conta_pagamento_id: fd.get('conta_pagamento_id') || null,
       dia_vencimento: venc, dias_antes_vencimento: rel ? da : null, dia_fechamento: rel ? ((venc - da - 1 + 31) % 31) + 1 : Number(fd.get('dia_fechamento')), cor: fd.get('cor'), ativo: !!fd.get('ativo') };
     ok(k ? await sb.from('cartoes').update(row).eq('id', k.id) : await sb.from('cartoes').insert(row));
     if (k && (row.dias_antes_vencimento !== k.dias_antes_vencimento || row.dia_fechamento !== k.dia_fechamento || row.dia_vencimento !== k.dia_vencimento)) {
@@ -577,7 +589,7 @@ function formPagar(k) {
     <label>Conta de pagamento<select name="conta_id">${opts(S.contas.filter(c => c.ativa), k.conta_pagamento_id)}</select></label>
     <div class="foot"><button class="btn" value="x" formnovalidate>Cancelar</button><button class="btn pri" value="ok">Registrar pagamento</button></div>`,
   async () => {
-    const fd = new FormData($('#dForm')); const valor = Number(String(fd.get('valor')).replace(/\./g, '').replace(',', '.'));
+    const fd = new FormData($('#dForm')); const valor = parseValor(fd.get('valor'));
     if (!(valor > 0)) { toast('Valor inválido.'); return false; }
     ok(await sb.from('lancamentos').insert({ tipo: 'pagamento_fatura', descricao: `Pagamento fatura ${k.nome} ${mesCurto(sel)}`, valor, data: fd.get('data'), conta_id: fd.get('conta_id'), cartao_id: k.id, fatura: sel + '-01', pago: true }));
     toast('Pagamento registrado.'); await recarregar();
@@ -636,7 +648,7 @@ function formRec(r) {
       let q = sb.from('lancamentos').delete().eq('recorrencia_id', r.id).gt('recorrencia_mes', mAtual + '-01'); if (r.conta_id) q = q.eq('pago', false); ok(await q);
       toast('Conta fixa encerrada.'); await recarregar(); return;
     }
-    const fd = new FormData($('#dForm')); const valor = Number(String(fd.get('valor')).replace(/\./g, '').replace(',', '.'));
+    const fd = new FormData($('#dForm')); const valor = parseValor(fd.get('valor'));
     if (!(valor > 0)) { toast('Informe um valor maior que zero.'); return false; }
     const o = fd.get('origem'), k = o[0] === 'k', freq = fd.get('frequencia');
     const row = { descricao: fd.get('descricao').trim(), valor, tipo, categoria_id: fd.get('categoria_id') || null, conta_id: k ? null : o.slice(2), cartao_id: k ? o.slice(2) : null,
@@ -677,7 +689,7 @@ function vOrc() {
     const o = om[c.id] || 0, g = gasto[c.id] || 0, p = o ? g / o * 100 : 0;
     return `<tr><td><span class="dot" style="background:${esc(c.cor)}"></span>${esc(c.nome)}</td><td>${o ? `<div class="meter" style="margin:0"><b style="width:${Math.min(100, p).toFixed(1)}%;background:${p > 100 ? 'var(--des)' : p > 85 ? 'var(--warn)' : 'var(--rec)'}"></b></div><span class="mut" style="font-size:13px">${p.toFixed(0)}%${p > 100 ? ' · estourou ' + money(g - o) : ' · resta ' + money(o - g)}</span>` : ''}</td><td class="num">${money(g)}</td><td class="num"><input data-orc="${esc(c.id)}" inputmode="decimal" value="${o ? String(o).replace('.', ',') : ''}" placeholder="—" style="max-width:130px;text-align:right"></td></tr>`; }).join('')}</tbody></table></div>`;
   document.querySelectorAll('[data-orc]').forEach(i => i.onchange = async () => {
-    const v = Number(i.value.replace(/\./g, '').replace(',', '.')) || 0; const mes = S.mes + '-01';
+    const v = parseValor(i.value) || 0; const mes = S.mes + '-01';
     try {
       if (v > 0) ok(await sb.from('orcamentos').upsert({ user_id: S.user.id, categoria_id: i.dataset.orc, mes, valor: v }, { onConflict: 'user_id,categoria_id,mes' }));
       else ok(await sb.from('orcamentos').delete().eq('categoria_id', i.dataset.orc).eq('mes', mes));
